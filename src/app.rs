@@ -330,7 +330,7 @@ impl App {
         }
     }
 
-    /// Library keys: Ctrl+Enter continues reading the selected series; Up / Down and
+    /// Library keys: Enter continues reading the selected series; Up / Down and
     /// J / K pick the previous / next series (within the filter). Not while typing in the
     /// filter box or with a dialog open.
     fn library_keys(&mut self, ctx: &egui::Context) {
@@ -340,7 +340,7 @@ impl App {
         }
         let (enter, down, up) = ctx.input_mut(|i| {
             (
-                i.consume_key(Modifiers::COMMAND, Key::Enter),
+                i.consume_key(Modifiers::NONE, Key::Enter),
                 i.consume_key(Modifiers::NONE, Key::ArrowDown) | i.consume_key(Modifiers::NONE, Key::J),
                 i.consume_key(Modifiers::NONE, Key::ArrowUp) | i.consume_key(Modifiers::NONE, Key::K),
             )
@@ -421,7 +421,7 @@ impl App {
                     let verb = if c.started() { "Continue" } else { "Read" };
                     if ui
                         .add(egui::Button::new(RichText::new(format!("▶ {verb}: {}", c.display_name)).size(16.0)).fill(Color32::from_rgb(70, 110, 60)))
-                        .on_hover_text("Ctrl+Enter")
+                        .on_hover_text("Enter")
                         .clicked()
                     {
                         open = Some(c.path.clone());
@@ -864,7 +864,7 @@ impl eframe::App for App {
         set_title(&ctx, &mut self.title, "manga-type".into());
         self.library_keys(&ctx);
         if self.reader.is_some() {
-            return; // Ctrl+Enter opened a chapter; it draws from the next frame
+            return; // Enter opened a chapter; it draws from the next frame
         }
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
         if self.copy.is_some() {
