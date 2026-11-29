@@ -94,21 +94,52 @@ pub fn normalize(text: &str) -> Vec<char> {
     out
 }
 
+/// What decides capitals beyond the bubble's own text ([`CaseMode::FirstLetter`]).
+#[derive(Debug, Clone)]
+pub struct CaseContext {
+    /// The bubble starts a sentence: the previous bubble ended with `.` `?` `!` (or it's
+    /// the first). After "..." or "," the sentence goes on in lowercase.
+    pub capital_start: bool,
+    /// Names in the chapter (upper case): words that aren't English ("KIYOUNG", "VLAD",
+    /// "HYUNG-NIM"); they get a capital first letter anywhere.
+    pub names: std::sync::Arc<std::collections::HashSet<String>>,
+}
+
+impl Default for CaseContext {
+    fn default() -> Self {
+        Self { capital_start: true, names: Default::default() }
+    }
+}
+
+/// Whether a bubble's text ends a sentence (so the next bubble starts with a capital):
+/// `.` `?` `!` at the end, not "..." (it trails on).
+pub fn ends_sentence(text: &str) -> bool {
+    let t = text.trim_end().trim_end_matches(['"', '\'', ')', '’', '”', '~']);
+    t.ends_with(['!', '?']) || (t.ends_with('.') && !t.ends_with("..")) 
+}
+
 /// What the user types for a bubble's text in the given case mode.
+#[cfg(test)]
 pub fn target(text: &str, case: CaseMode) -> Vec<char> {
+    target_in(text, case, &CaseContext::default())
+}
+
+/// [`target`] with the chapter context for capitals.
+pub fn target_in(text: &str, case: CaseMode, ctx: &CaseContext) -> Vec<char> {
     let chars = normalize(text);
     if case == CaseMode::FirstLetter && !chars.iter().any(|c| c.is_lowercase()) {
-        sentence_case(&chars)
+        sentence_case(&chars, ctx)
     } else {
         chars
     }
 }
 
-/// Lower-case everything, then capitalize the first letter of each sentence (after `.`,
-/// `!` or `?` and a space, but not after `...`, which usually trails into the same
-/// sentence) and the word "I" with its contractions (I'M, I'LL, I'D, I'VE).
-/// Changes letters one for one, so positions in the text stay the same.
-fn sentence_case(chars: &[char]) -> Vec<char> {
+/// Lower-case everything, then capitalize: the bubble's first letter if it starts a
+/// sentence (`ctx.capital_start`), the first letter after `.` `!` `?` (not after "...",
+/// which trails into the same sentence), names (`ctx.names`), and the word "I" with its
+/// contractions (I'M, I'LL, I'D, I'VE). Changes letters one for one, so positions in the
+/// text stay the same.
+fn sentence_case(chars: &[char], ctx: &CaseContext) -> Vec<char> {
     // One char in, one char out (keeps positions); leave the rare multi-char cases alone.
     fn single(mut it: impl Iterator<Item = char>, c: char) -> char {
         match (it.next(), it.next()) {
@@ -117,7 +148,7 @@ fn sentence_case(chars: &[char]) -> Vec<char> {
         }
     }
     let mut out: Vec<char> = chars.iter().map(|&c| single(c.to_lowercase(), c)).collect();
-    let mut cap_next = true;
+    let mut cap_next = ctx.capital_start;
     let mut seen_letter = false;
     for i in 0..out.len() {
         let c = out[i];
@@ -128,10 +159,12 @@ fn sentence_case(chars: &[char]) -> Vec<char> {
             }
             seen_letter = true;
         } else if matches!(c, '.' | '!' | '?') {
-            let ellipsis = c == '.' && i >= 2 && out[i - 1] == '.' && out[i - 2] == '.';
-            // `?!` / `!?` / `!!` end a sentence; `...` mid-bubble doesn't ("Wait... what?"),
-            // but a bubble that opens with `...` still starts with a capital.
-            cap_next = !ellipsis || !seen_letter;
+            // `?!` / `!?` / `!!` end a sentence; a dot of "..." doesn't ("Wait... what?").
+            // A bubble opening with "..." keeps the start rule.
+            let ellipsis = c == '.' && (out.get(i + 1) == Some(&'.') || (i > 0 && out[i - 1] == '.'));
+            if !ellipsis {
+                cap_next = true;
+            }
         } else if c == ' ' || c == '"' || c == '\'' || c == '(' || c == '-' {
             // Keep waiting for the next letter.
         } else {
@@ -140,6 +173,27 @@ fn sentence_case(chars: &[char]) -> Vec<char> {
         // A digit or letter right after `.` (e.g. "3.5", "U.S.") isn't a new sentence.
         if seen_letter && matches!(c, '.' | '!' | '?') && out.get(i + 1).is_some_and(|n| n.is_alphanumeric()) {
             cap_next = false;
+        }
+    }
+    // Names: a word (letters, digits, ' and -) whose upper-case form, without a possessive
+    // 'S, is a name gets a capital first letter ("Kiyoung's", "Hyung-nim").
+    if !ctx.names.is_empty() {
+        let mut i = 0;
+        while i < out.len() {
+            if !out[i].is_alphanumeric() {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < out.len() && (out[i].is_alphanumeric() || out[i] == '\'' || out[i] == '-') {
+                i += 1;
+            }
+            let word: String = out[start..i].iter().collect::<String>().to_uppercase();
+            let word = word.trim_end_matches(['\'', '-']);
+            let base = word.strip_suffix("'S").unwrap_or(word);
+            if ctx.names.contains(base) || base.split('-').next().is_some_and(|p| ctx.names.contains(p)) {
+                out[start] = single(out[start].to_uppercase(), out[start]);
+            }
         }
     }
     // The pronoun I, alone or as I'm / I'll / I'd / I've.
@@ -173,6 +227,7 @@ pub struct Typing {
     required: Vec<bool>,
     strictness: Strictness,
     case: CaseMode,
+    case_ctx: CaseContext,
     errors: ErrorMode,
     /// Positions typed wrong and not fixed yet (only in [`ErrorMode::Correct`] / `Keep`).
     wrong: Vec<bool>,
@@ -183,8 +238,14 @@ pub struct Typing {
 }
 
 impl Typing {
+    #[cfg(test)]
     pub fn new(text: &str, strictness: Strictness, case: CaseMode) -> Self {
-        let chars = target(text, case);
+        Self::new_in(text, strictness, case, CaseContext::default())
+    }
+
+    /// [`Typing::new`] with the chapter context for capitals.
+    pub fn new_in(text: &str, strictness: Strictness, case: CaseMode, case_ctx: CaseContext) -> Self {
+        let chars = target_in(text, case, &case_ctx);
         let required = chars
             .iter()
             .map(|c| {
@@ -193,7 +254,7 @@ impl Typing {
             })
             .collect();
         let wrong = vec![false; chars.len()];
-        let mut t = Self { chars, required, strictness, case, errors: ErrorMode::Block, wrong, pos: 0, last_error: None };
+        let mut t = Self { chars, required, strictness, case, case_ctx, errors: ErrorMode::Block, wrong, pos: 0, last_error: None };
         t.skip_unrequired();
         t
     }
@@ -239,7 +300,7 @@ impl Typing {
 
     /// Switch settings mid-bubble, keeping what's typed so far.
     pub fn with_settings(&self, text: &str, strictness: Strictness, case: CaseMode, errors: ErrorMode) -> Self {
-        let mut t = Self::new(text, strictness, case).errors(errors);
+        let mut t = Self::new_in(text, strictness, case, self.case_ctx.clone()).errors(errors);
         if t.chars.len() == self.chars.len() {
             t.pos = self.pos;
             if errors != ErrorMode::Block {
@@ -574,6 +635,30 @@ mod tests {
         let json = serde_json::to_string(&a).unwrap();
         let back: Stats = serde_json::from_str(&json).unwrap();
         assert_eq!(back.keys[&' '], KeyCount { hit: 1, miss: 0 });
+    }
+
+
+    fn sc_in(s: &str, capital_start: bool, names: &[&str]) -> String {
+        let ctx = CaseContext { capital_start, names: std::sync::Arc::new(names.iter().map(|n| n.to_string()).collect()) };
+        target_in(s, CaseMode::FirstLetter, &ctx).into_iter().collect()
+    }
+
+    #[test]
+    fn capitals_follow_the_text() {
+        // The previous bubble ended a sentence: capital; it trailed off: lowercase.
+        assert_eq!(sc_in("YOU WERE GONE.", true, &[]), "You were gone.");
+        assert_eq!(sc_in("YOU WERE GONE.", false, &[]), "you were gone.");
+        assert_eq!(sc_in("...WHAT?", false, &[]), "...what?");
+        assert_eq!(sc_in("...WHAT? NO.", true, &[]), "...What? No.");
+        // Only . ? ! start a capital inside; not "..." or a comma.
+        assert_eq!(sc_in("WAIT... WHAT?! HEY, YOU.", true, &[]), "Wait... what?! Hey, you.");
+        // Names, possessives and honorifics.
+        assert_eq!(
+            sc_in("YOU KNOW KIYOUNG'S RIGHT, HYUNG-NIM. VLAD AND I'LL GO.", false, &["KIYOUNG", "HYUNG-NIM", "VLAD"]),
+            "you know Kiyoung's right, Hyung-nim. Vlad and I'll go."
+        );
+        assert!(ends_sentence("I KNEW IT!") && ends_sentence("REALLY?\"") && ends_sentence("OKAY."));
+        assert!(!ends_sentence("I THOUGHT...") && !ends_sentence("WAIT,") && !ends_sentence("SO"));
     }
 
 }

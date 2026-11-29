@@ -186,6 +186,34 @@ fn caps_part(text: &str) -> String {
     text.split_whitespace().filter(|w| !w.chars().any(char::is_lowercase)).collect::<Vec<_>>().join(" ")
 }
 
+/// Names in a chapter, upper case, for capitals ([`crate::typing::CaseContext::names`]):
+/// words in its bubbles that aren't English, interjections or honorifics on their own
+/// ("KIYOUNG", "VLAD", "HYUNG-NIM"; a possessive 'S is dropped). Stammers ("TH-THIS")
+/// aren't names. Needs the dictionary; without it there are none.
+pub fn names(bubbles: &[Bubble], dict: Option<&Dictionary>) -> HashSet<String> {
+    let Some(dict) = dict else { return HashSet::new() };
+    let interjections: HashSet<&str> = INTERJECTIONS.split_whitespace().collect();
+    let mut out = HashSet::new();
+    for b in bubbles {
+        for w in b.target().split_whitespace() {
+            let w = w.trim_matches(|c: char| !c.is_alphanumeric()).to_uppercase().replace('’', "'");
+            let w = w.strip_suffix("'S").unwrap_or(&w).to_string();
+            let first = w.split('-').next().unwrap_or("");
+            if first.chars().count() < 3 || !w.chars().all(|c| c.is_alphabetic() || c == '-' || c == '\'') {
+                continue;
+            }
+            let c = collapse(first);
+            if interjections.contains(first) || interjections.contains(c.as_str()) || has_triple(first) {
+                continue;
+            }
+            if !dict.contains(&w) && !dict.contains(first) {
+                out.insert(w);
+            }
+        }
+    }
+    out
+}
+
 /// Keep what the user types: speech and narration. In a caps-lettered chapter, speech
 /// outside a plain bubble loses the handwritten (mixed-case) words merged into it.
 pub fn keep_typeable(bubbles: Vec<Bubble>, dict: Option<&Dictionary>) -> Vec<Bubble> {

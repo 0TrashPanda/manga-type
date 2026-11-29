@@ -52,6 +52,34 @@ impl ScrollMode {
     }
 }
 
+/// Where the text you type is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum TypingDisplay {
+    /// On top of the bubble itself, in its place.
+    #[default]
+    OverBubble,
+    /// In a card right under the bubble (above it near the bottom of the window).
+    UnderBubble,
+    /// In a card at a fixed line in the middle of the window.
+    MiddleLine,
+    /// In the bottom bar (the original layout).
+    BottomBar,
+}
+
+impl TypingDisplay {
+    pub const ALL: [TypingDisplay; 4] =
+        [TypingDisplay::OverBubble, TypingDisplay::UnderBubble, TypingDisplay::MiddleLine, TypingDisplay::BottomBar];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TypingDisplay::OverBubble => "Over the bubble",
+            TypingDisplay::UnderBubble => "In a card under the bubble",
+            TypingDisplay::MiddleLine => "In a card in the middle of the window",
+            TypingDisplay::BottomBar => "In the bottom bar",
+        }
+    }
+}
+
 /// How far Space scrolls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum ScrollStep {
@@ -90,6 +118,8 @@ pub struct Settings {
     pub errors: ErrorMode,
     pub scroll: ScrollMode,
     pub space_step: ScrollStep,
+    /// Where the text you type is shown.
+    pub typing_display: TypingDisplay,
     /// Page zoom in the reader (Ctrl +/-/0): 1.0 = fit the window (max 1000 pt wide).
     pub zoom: f32,
     /// Where copied chapters live: `<library>/<Source>/<Series>/<chapter>.cbz`.
@@ -107,6 +137,7 @@ impl Default for Settings {
             errors: ErrorMode::default(),
             scroll: ScrollMode::default(),
             space_step: ScrollStep::default(),
+            typing_display: TypingDisplay::default(),
             zoom: 1.0,
             library: default_library(),
             sync_mode: SyncMode::default(),

@@ -10,7 +10,7 @@ use crate::library::{Library, LocalChapter, Mark, format_duration, words_label};
 use crate::pages::Chapter;
 use crate::phone::{self, Series};
 use crate::reader::{self, Reader};
-use crate::settings::{ScrollMode, ScrollStep, Settings, SyncMode, default_library};
+use crate::settings::{ScrollMode, ScrollStep, Settings, SyncMode, TypingDisplay, default_library};
 use crate::sync::{Cmd, Ev, Worker};
 use crate::typing::{CaseMode, ErrorMode, Strictness};
 
@@ -669,6 +669,14 @@ impl App {
                 ui.label("Punctuation:");
                 ui.radio_value(&mut draft.strictness, Strictness::Strict, "Type spaces and punctuation");
                 ui.radio_value(&mut draft.strictness, Strictness::Lenient, "Letters and digits only");
+            });
+            ui.horizontal(|ui| {
+                ui.label("Text you type:");
+                egui::ComboBox::from_id_salt("settings-display").selected_text(draft.typing_display.label()).show_ui(ui, |ui| {
+                    for m in TypingDisplay::ALL {
+                        ui.selectable_value(&mut draft.typing_display, m, m.label());
+                    }
+                });
             });
             ui.horizontal(|ui| {
                 ui.label("Wrong letters:");

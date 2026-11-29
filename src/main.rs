@@ -261,8 +261,23 @@ fn run(args: &[String]) -> Result<(), PhoneError> {
                 raw.len(),
                 bubbles.len()
             );
+            // `--typed`: show each bubble the way it's typed with "first letter capitalized".
+            let typed = args.iter().any(|a| a == "--typed");
+            let names = std::sync::Arc::new(kinds::names(&bubbles, dict.as_ref()));
             for (i, b) in bubbles.iter().enumerate() {
-                println!("{i:3} y{:>7.0} conf{:>3.0}  {}", b.rect.y0, b.conf, b.target());
+                let text = if typed {
+                    let capital_start = i == 0 || typing::ends_sentence(bubbles[i - 1].target());
+                    let ctx = typing::CaseContext { capital_start, names: names.clone() };
+                    typing::target_in(b.target(), typing::CaseMode::FirstLetter, &ctx).into_iter().collect()
+                } else {
+                    b.target().to_string()
+                };
+                println!("{i:3} y{:>7.0} conf{:>3.0}  {text}", b.rect.y0, b.conf);
+            }
+            if typed {
+                let mut n: Vec<&String> = names.iter().collect();
+                n.sort();
+                println!("names: {}", n.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
             }
             // What the keep/drop rules (kinds.rs) left out, for checking them.
             let no_ads = ocr::drop_ad_pages(&ch, raw.clone());
@@ -278,7 +293,7 @@ fn run(args: &[String]) -> Result<(), PhoneError> {
                     );
                 }
             }
-            if let Some(dir) = args.get(2) {
+            if let Some(dir) = args.get(2).filter(|a| *a != "--typed") {
                 annotate(&ch, &bubbles, Path::new(dir)).map_err(PhoneError::Other)?;
             }
         }

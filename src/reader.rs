@@ -24,7 +24,7 @@ use crate::fix::Dictionary;
 use crate::library::ChapterProgress;
 use crate::ocr::{self, BandResult, Bubble, Scan, ScanEvent};
 use crate::pages::Chapter;
-use crate::settings::{ScrollMode, Settings};
+use crate::settings::{ScrollMode, Settings, TypingDisplay};
 use crate::typing::{CaseMode, Stats, Typing};
 
 /// Rows per GPU texture; pages taller than this are split into tiles.
@@ -109,6 +109,8 @@ pub struct Reader {
     pub paused: bool,
     /// OCR engine of this chapter's scan (and its cache).
     engine_name: String,
+    /// Names in the chapter, for capitals (see `kinds::names`).
+    names: Arc<std::collections::HashSet<String>>,
     /// The chapter after this one, offered when this one is finished.
     next: Option<PathBuf>,
     /// A progress file existed when opened (so an empty position is still worth saving).
@@ -212,6 +214,7 @@ impl Reader {
             settings,
             paused: false,
             engine_name: String::new(),
+            names: Arc::default(),
             next,
             had_progress: false,
             finished: false,
@@ -299,6 +302,7 @@ impl Reader {
         };
         let raw = self.with_edits(raw);
         self.bubbles = ocr::finish(&self.ch, &raw, self.dict.as_deref(), &self.engine_name);
+        self.names = Arc::new(crate::kinds::names(&self.bubbles, self.dict.as_deref()));
         // Never shrink: restored marks may run ahead of a scan that's still going.
         if self.states.len() < self.bubbles.len() {
             self.states.resize(self.bubbles.len(), State::Todo);
@@ -307,12 +311,12 @@ impl Reader {
         // Keep the current bubble's typing unless nothing is typed yet and its text changed.
         let target = self.bubbles.get(self.current).map(|b| b.target().to_string());
         let stale = match (&self.typing, &target) {
-            (Some(t), Some(text)) => t.pos == 0 && t.chars != crate::typing::target(text, self.settings.case),
+            (Some(t), Some(text)) => t.pos == 0 && t.chars != crate::typing::target_in(text, self.settings.case, &self.case_ctx(self.current)),
             (None, Some(_)) => true,
             _ => false,
         };
         if stale && self.dict_rx.is_none() {
-            self.typing = target.map(|t| self.new_typing(&t));
+            self.typing = target.map(|t| self.new_typing(self.current, &t));
         }
     }
 
@@ -430,7 +434,7 @@ impl Reader {
         self.bubble_stats = Stats::default();
         self.current += 1;
         self.typing_started = false;
-        self.typing = self.bubbles.get(self.current).map(|b| self.new_typing(b.target()));
+        self.typing = self.bubbles.get(self.current).map(|b| self.new_typing(self.current, b.target()));
         self.save_progress();
     }
 
@@ -670,8 +674,16 @@ impl Reader {
         }
     }
 
-    fn new_typing(&self, text: &str) -> Typing {
-        Typing::new(text, self.settings.strictness, self.settings.case).errors(self.settings.errors)
+    /// Typing for bubble `index` (its capitals depend on the bubble before it).
+    fn new_typing(&self, index: usize, text: &str) -> Typing {
+        Typing::new_in(text, self.settings.strictness, self.settings.case, self.case_ctx(index)).errors(self.settings.errors)
+    }
+
+    /// Capitals context of bubble `index`: a sentence starts if the previous bubble
+    /// ended one (or it's the first); the chapter's names.
+    fn case_ctx(&self, index: usize) -> crate::typing::CaseContext {
+        let capital_start = index == 0 || self.bubbles.get(index - 1).is_none_or(|b| crate::typing::ends_sentence(b.target()));
+        crate::typing::CaseContext { capital_start, names: self.names.clone() }
     }
 
     /// Settings changed in the app's dialog (already saved there).
@@ -697,7 +709,7 @@ impl Reader {
         let Some(b) = self.bubbles.get(self.current) else { return };
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         self.edits.insert(rect_key(b), text.clone());
-        self.typing = Some(self.new_typing(&text));
+        self.typing = Some(self.new_typing(self.current, &text));
         self.typing_started = false;
         self.refresh();
         self.save_cache();
@@ -771,6 +783,8 @@ impl Reader {
 
         // Bubble highlights.
         let flashing = self.typing.as_ref().is_some_and(|t| t.flashing(FLASH));
+        let mut current_rect = None;
+        let mut next_rect = None;
         for (i, b) in self.bubbles.iter().enumerate() {
             if b.rect.y1 + PAD < view0 || b.rect.y0 - PAD > view1 {
                 continue;
@@ -779,7 +793,11 @@ impl Reader {
                 to_screen(b.rect.x0 - PAD, b.rect.y0 - PAD),
                 to_screen(b.rect.x1 + PAD, b.rect.y1 + PAD),
             );
+            if i == self.current + 1 {
+                next_rect = Some(r);
+            }
             if i == self.current {
+                current_rect = Some(r);
                 let color = if flashing { WRONG } else { ACCENT };
                 painter.rect_stroke(r, 6.0, Stroke::new(3.0, color), StrokeKind::Outside);
             } else {
@@ -796,12 +814,84 @@ impl Reader {
                 }
             }
         }
+
+        // The text you type, on the page (unless it's in the bottom bar).
+        if let Some(bubble) = current_rect
+            && self.typing.is_some()
+            && self.settings.typing_display != TypingDisplay::BottomBar
+        {
+            self.draw_typing_card(&painter, rect, bubble, next_rect, flashing);
+        }
+    }
+
+    /// Whether the text you type is shown on the page right now (else in the bottom bar):
+    /// the setting asks for it and the bubble is on screen.
+    fn typing_on_page(&self) -> bool {
+        self.settings.typing_display != TypingDisplay::BottomBar
+            && self.typing.is_some()
+            && self.current_placement().is_none_or(|p| p == std::cmp::Ordering::Equal)
+    }
+
+    /// Draw the typing text in a dark card: over the bubble (shrinking the font to fit it,
+    /// growing the card if even the smallest size doesn't), under it, or on a middle line.
+    fn draw_typing_card(&self, painter: &egui::Painter, view: Rect, bubble: Rect, next: Option<Rect>, flashing: bool) {
+        if !self.typing_on_page() {
+            return;
+        }
+        let margin = 10.0;
+        let (card, galley) = match self.settings.typing_display {
+            TypingDisplay::OverBubble => {
+                // A little past the text box, so the font can be bigger.
+                let bubble = bubble.expand(8.0);
+                let inner_w = (bubble.width() - 2.0 * margin).max(80.0);
+                let mut chosen = None;
+                for size in [24.0, 22.0, 20.0, 18.0, 16.0, 15.0, 14.0, 13.0, 12.0] {
+                    let g = painter.layout_job(self.bubble_text_job_sized(inner_w, size));
+                    let fits = g.size().y <= bubble.height() - 2.0 * margin;
+                    chosen = Some(g);
+                    if fits {
+                        break;
+                    }
+                }
+                let g = chosen.expect("at least one size");
+                let w = bubble.width().max(g.size().x + 2.0 * margin);
+                let h = bubble.height().max(g.size().y + 2.0 * margin);
+                (Rect::from_center_size(bubble.center(), egui::vec2(w, h)), g)
+            }
+            TypingDisplay::UnderBubble => {
+                let w = (bubble.width() * 1.5).clamp(280.0, view.width() - 20.0);
+                let g = painter.layout_job(self.bubble_text_job_sized(w - 2.0 * margin, 18.0));
+                let size = egui::vec2(w, g.size().y + 2.0 * margin);
+                let x = (bubble.center().x - w / 2.0).clamp(view.left() + 10.0, view.right() - 10.0 - w);
+                // Under the bubble, unless that runs off the window or covers the next bubble:
+                // then above it (over bubbles already typed).
+                let below = Rect::from_min_size(egui::pos2(x, bubble.bottom() + 10.0), size);
+                let fits_below = below.bottom() <= view.bottom() - 10.0 && next.is_none_or(|n| !n.intersects(below));
+                let y = if fits_below { below.top() } else { (bubble.top() - 10.0 - size.y).max(view.top() + 10.0) };
+                (Rect::from_min_size(egui::pos2(x, y), size), g)
+            }
+            _ => {
+                let w = (view.width() - 40.0).min(820.0);
+                let g = painter.layout_job(self.bubble_text_job_sized(w - 2.0 * margin, 20.0));
+                let size = egui::vec2(w, g.size().y + 2.0 * margin);
+                let y = (view.top() + 0.62 * view.height()).min(view.bottom() - 10.0 - size.y);
+                (Rect::from_min_size(egui::pos2(view.center().x - w / 2.0, y), size), g)
+            }
+        };
+        painter.rect_filled(card, 8.0, Color32::from_rgb(22, 22, 26));
+        painter.rect_stroke(card, 8.0, Stroke::new(2.0, if flashing { WRONG } else { ACCENT }), StrokeKind::Outside);
+        let pos = card.center() - galley.size() / 2.0;
+        painter.galley(pos, galley, PENDING_TEXT);
     }
 
     fn bubble_text_job(&self, width: f32) -> LayoutJob {
+        self.bubble_text_job_sized(width, 20.0)
+    }
+
+    fn bubble_text_job_sized(&self, width: f32, size: f32) -> LayoutJob {
         let mut job = LayoutJob::default();
         job.wrap.max_width = width;
-        let font = FontId::monospace(20.0);
+        let font = FontId::monospace(size);
         let Some(t) = &self.typing else { return job };
         let flashing = t.flashing(FLASH);
         // Off screen (manual scrolling): dim the text until you scroll to the bubble.
@@ -861,7 +951,9 @@ impl Reader {
                     ui.label(egui::RichText::new("Fix the red letters (Backspace) to finish this bubble").color(WRONG));
                 }
             });
-            ui.label(job);
+            if !self.typing_on_page() {
+                ui.label(job);
+            }
         } else if scanning {
             ui.label(
                 egui::RichText::new(format!("Scanning ahead… {}/{} bands", self.results.len(), self.bands_total))
