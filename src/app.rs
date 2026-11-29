@@ -75,7 +75,7 @@ pub struct App {
 }
 
 impl App {
-    fn new(ctx: &egui::Context, open: Option<PathBuf>, stats: bool) -> Self {
+    fn new(ctx: &egui::Context, open: Option<PathBuf>, start: Screen) -> Self {
         let settings = Settings::load();
         let lib = Library::load(&settings.library);
         let selected = lib.series.first().map(|s| (s.source.clone(), s.title.clone()));
@@ -101,8 +101,10 @@ impl App {
         if let Some(p) = open {
             app.open(ctx, &p);
         }
-        if stats {
-            app.stats = Some(crate::stats_page::StatsPage::new(&app.lib));
+        match start {
+            Screen::Library => {}
+            Screen::Stats => app.stats = Some(crate::stats_page::StatsPage::new(&app.lib)),
+            Screen::Settings => app.settings_draft = Some((app.settings.clone(), app.settings.library.display().to_string())),
         }
         app
     }
@@ -703,90 +705,103 @@ impl App {
     fn settings_dialog(&mut self, ctx: &egui::Context) {
         let Some((draft, lib_text)) = &mut self.settings_draft else { return };
         let (mut save, mut cancel) = (false, false);
+        let max_h = (ctx.content_rect().height() - 160.0).max(300.0);
         egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
-            ui.set_width(520.0);
-            ui.heading("Settings");
-            ui.add_space(8.0);
-
-            ui.label(RichText::new("Typing").strong());
+            ui.set_width(620.0);
             ui.horizontal(|ui| {
-                ui.label("Case:");
-                egui::ComboBox::from_id_salt("settings-case").selected_text(draft.case.label()).show_ui(ui, |ui| {
-                    for m in CaseMode::ALL {
-                        ui.selectable_value(&mut draft.case, m, m.label());
-                    }
+                ui.heading(RichText::new("Settings").size(22.0).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new("Esc to cancel").color(DIM).small());
                 });
             });
-            ui.horizontal(|ui| {
-                ui.label("Punctuation:");
-                ui.radio_value(&mut draft.strictness, Strictness::Strict, "Type spaces and punctuation");
-                ui.radio_value(&mut draft.strictness, Strictness::Lenient, "Letters and digits only");
-            });
-            ui.horizontal(|ui| {
-                ui.label("Text you type:");
-                egui::ComboBox::from_id_salt("settings-display").selected_text(draft.typing_display.label()).show_ui(ui, |ui| {
-                    for m in TypingDisplay::ALL {
-                        ui.selectable_value(&mut draft.typing_display, m, m.label());
-                    }
-                });
-            });
-            ui.checkbox(&mut draft.ellipsis_shortcut, "One . types a whole ... (typing all three still works)");
-            ui.horizontal(|ui| {
-                ui.label("Wrong letters:");
-                egui::ComboBox::from_id_salt("settings-errors").selected_text(draft.errors.label()).show_ui(ui, |ui| {
-                    for m in ErrorMode::ALL {
-                        ui.selectable_value(&mut draft.errors, m, m.label());
-                    }
-                });
-            });
-
             ui.add_space(10.0);
-            ui.label(RichText::new("Scrolling").strong());
-            for m in ScrollMode::ALL {
-                ui.radio_value(&mut draft.scroll, m, m.label());
-            }
-            ui.add_enabled_ui(draft.scroll == ScrollMode::Manual, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Space scrolls:");
-                    for st in ScrollStep::ALL {
-                        ui.radio_value(&mut draft.space_step, st, st.label());
-                    }
+            egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                settings_section(ui, "Typing", |ui| {
+                    settings_row(ui, "Letter case", None, |ui| {
+                        egui::ComboBox::from_id_salt("settings-case").width(260.0).selected_text(draft.case.label()).show_ui(ui, |ui| {
+                            for m in CaseMode::ALL {
+                                ui.selectable_value(&mut draft.case, m, m.label());
+                            }
+                        });
+                    });
+                    settings_row(ui, "", None, |ui| {
+                        ui.label(RichText::new(case_preview(draft.case)).monospace().color(Color32::from_gray(200)));
+                    });
+                    settings_row(ui, "Punctuation", Some("Spaces and marks like , ! ?"), |ui| {
+                        segmented(ui, &mut draft.strictness, &[(Strictness::Strict, "Type it"), (Strictness::Lenient, "Skip it")]);
+                    });
+                    settings_row(ui, "Wrong letters", None, |ui| {
+                        egui::ComboBox::from_id_salt("settings-errors").width(260.0).selected_text(draft.errors.label()).show_ui(ui, |ui| {
+                            for m in ErrorMode::ALL {
+                                ui.selectable_value(&mut draft.errors, m, m.label());
+                            }
+                        });
+                    });
+                    settings_row(ui, "Dots", None, |ui| {
+                        ui.checkbox(&mut draft.ellipsis_shortcut, "One . types a whole ...");
+                    });
                 });
-                ui.label(
-                    RichText::new("j / k / Space scroll while the bubble you're on is off screen; once it's in view they type. Arrows, Page Up/Down and the mouse wheel always scroll.")
+                settings_section(ui, "Reading", |ui| {
+                    settings_row(ui, "Text you type", Some("Where the bubble's text shows"), |ui| {
+                        egui::ComboBox::from_id_salt("settings-display").width(260.0).selected_text(draft.typing_display.label()).show_ui(ui, |ui| {
+                            for m in TypingDisplay::ALL {
+                                ui.selectable_value(&mut draft.typing_display, m, m.label());
+                            }
+                        });
+                    });
+                    settings_row(ui, "Scrolling", None, |ui| {
+                        segmented(ui, &mut draft.scroll, &[(ScrollMode::Manual, "Manual"), (ScrollMode::FollowTyping, "Follow typing")]);
+                    });
+                    settings_row(ui, "Space scrolls", None, |ui| {
+                        ui.add_enabled_ui(draft.scroll == ScrollMode::Manual, |ui| {
+                            segmented(ui, &mut draft.space_step, &[(ScrollStep::Page, "Page"), (ScrollStep::Half, "Half"), (ScrollStep::Quarter, "Quarter")]);
+                        });
+                    });
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(match draft.scroll {
+                            ScrollMode::Manual => "Arrows, J / K, Space and the wheel scroll. While you type a bubble, the keys need Ctrl.",
+                            ScrollMode::FollowTyping => "The page moves toward the bubble as you type it.",
+                        })
                         .color(DIM)
                         .small(),
-                );
+                    );
+                });
+                settings_section(ui, "Library and phone", |ui| {
+                    settings_row(ui, "Folder", Some("Where copied chapters go"), |ui| {
+                        ui.add(egui::TextEdit::singleline(lib_text).desired_width(300.0));
+                        if ui.button("Default").clicked() {
+                            *lib_text = default_library().display().to_string();
+                        }
+                    });
+                    settings_row(ui, "Sync copies", None, |ui| {
+                        egui::ComboBox::from_id_salt("settings-sync").width(300.0).selected_text(draft.sync_mode.label()).show_ui(ui, |ui| {
+                            for m in SyncMode::ALL {
+                                ui.selectable_value(&mut draft.sync_mode, m, m.label());
+                            }
+                        });
+                    });
+                });
+                settings_section(ui, "Scanning", |ui| {
+                    settings_row(ui, "OCR workers", Some("0 = automatic"), |ui| {
+                        let max = std::thread::available_parallelism().map_or(8, |n| n.get());
+                        ui.add(egui::Slider::new(&mut draft.workers, 0..=max).show_value(true));
+                        let auto = if draft.workers == 0 {
+                            format!("auto: {} (your CPU cores)", crate::ocr::default_workers())
+                        } else {
+                            String::new()
+                        };
+                        ui.label(RichText::new(auto).color(DIM));
+                    });
+                });
             });
-
-            ui.add_space(10.0);
-            ui.label(RichText::new("Sync copies").strong());
-            for m in SyncMode::ALL {
-                ui.radio_value(&mut draft.sync_mode, m, m.label());
-            }
-
-            ui.add_space(10.0);
-            ui.label(RichText::new("Library folder").strong());
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(lib_text).desired_width(380.0));
-                if ui.button("Default").clicked() {
-                    *lib_text = default_library().display().to_string();
-                }
-            });
-
-            ui.add_space(10.0);
-            ui.label(RichText::new("OCR").strong());
-            ui.horizontal(|ui| {
-                let max = std::thread::available_parallelism().map_or(8, |n| n.get());
-                ui.add(egui::Slider::new(&mut draft.workers, 0..=max).text("worker threads"));
-                if draft.workers == 0 {
-                    ui.label(RichText::new(format!("auto ({})", crate::ocr::default_workers())).color(DIM));
-                }
-            });
-
             ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                save = ui.button("Save").clicked();
+            ui.separator();
+            ui.add_space(4.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                save = ui
+                    .add(egui::Button::new(RichText::new("  Save  ").strong()).fill(Color32::from_rgb(70, 110, 60)))
+                    .clicked();
                 cancel = ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
             });
         });
@@ -879,6 +894,65 @@ impl eframe::App for App {
     }
 }
 
+/// A settings group: a titled panel.
+fn settings_section(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(Color32::from_gray(32))
+        .stroke(egui::Stroke::new(1.0, Color32::from_gray(48)))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(14, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title).size(15.0).strong().color(ACCENT));
+            ui.add_space(6.0);
+            add(ui);
+        });
+    ui.add_space(10.0);
+}
+
+/// One setting: a label column (with an optional hint under it) and its controls.
+fn settings_row(ui: &mut egui::Ui, label: &str, hint: Option<&str>, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(egui::vec2(150.0, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(150.0);
+            if !label.is_empty() {
+                ui.label(RichText::new(label).size(14.0));
+            }
+            if let Some(h) = hint {
+                ui.label(RichText::new(h).color(DIM).small());
+            }
+        });
+        add(ui);
+    });
+    ui.add_space(6.0);
+}
+
+/// A row of toggle buttons for a few choices.
+fn segmented<T: Copy + PartialEq>(ui: &mut egui::Ui, value: &mut T, options: &[(T, &str)]) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (v, label) in options {
+            let selected = *value == *v;
+            let text = RichText::new(*label).size(13.0);
+            let button = egui::Button::selectable(selected, if selected { text.strong() } else { text }).min_size(egui::vec2(64.0, 24.0));
+            if ui.add(button).clicked() {
+                *value = *v;
+            }
+        }
+    });
+}
+
+/// A sample line typed with the given case mode.
+fn case_preview(case: CaseMode) -> String {
+    let names = std::sync::Arc::new(["KIYOUNG".to_string()].into_iter().collect());
+    let ctx = crate::typing::CaseContext { capital_start: true, names };
+    let text: String = crate::typing::target_in("WAIT... WHERE DID KIYOUNG GO? I'LL FIND HIM.", case, &ctx).into_iter().collect();
+    match case {
+        CaseMode::Insensitive => format!("{text}  (any case counts)"),
+        _ => text,
+    }
+}
+
 fn set_title(ctx: &egui::Context, current: &mut String, title: String) {
     if *current != title {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
@@ -944,9 +1018,17 @@ fn progress_text(c: &LocalChapter) -> String {
     }
 }
 
-/// Open the app window; with `open`, go straight to that chapter; with `stats`, to the
-/// stats page.
-pub fn run(open: Option<PathBuf>, stats: bool) -> Result<(), String> {
+/// Which screen the app opens on (besides a chapter given to `run`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Library,
+    Stats,
+    Settings,
+}
+
+/// Open the app window; with `open`, go straight to that chapter; `start` picks the
+/// stats page or the settings dialog instead of the plain library.
+pub fn run(open: Option<PathBuf>, start: Screen) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("manga-type")
@@ -961,7 +1043,7 @@ pub fn run(open: Option<PathBuf>, stats: bool) -> Result<(), String> {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
             // Ctrl +/- zooms the manga page in the reader, not the whole interface.
             cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-            Ok(Box::new(App::new(&cc.egui_ctx, open, stats)))
+            Ok(Box::new(App::new(&cc.egui_ctx, open, start)))
         }),
     )
     .map_err(|e| e.to_string())

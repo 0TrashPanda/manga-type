@@ -41,17 +41,6 @@ pub enum ScrollMode {
     FollowTyping,
 }
 
-impl ScrollMode {
-    pub const ALL: [ScrollMode; 2] = [ScrollMode::Manual, ScrollMode::FollowTyping];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ScrollMode::Manual => "Manual: arrows, j / k, Space, mouse wheel",
-            ScrollMode::FollowTyping => "Follow typing: the page moves as you type",
-        }
-    }
-}
-
 /// Where the text you type is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum TypingDisplay {
@@ -90,16 +79,6 @@ pub enum ScrollStep {
 }
 
 impl ScrollStep {
-    pub const ALL: [ScrollStep; 3] = [ScrollStep::Page, ScrollStep::Half, ScrollStep::Quarter];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ScrollStep::Page => "One page",
-            ScrollStep::Half => "Half a page",
-            ScrollStep::Quarter => "A quarter page",
-        }
-    }
-
     /// Fraction of the window height. A full page keeps a little overlap for context.
     pub fn fraction(self) -> f32 {
         match self {

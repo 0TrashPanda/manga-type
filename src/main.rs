@@ -4,6 +4,7 @@
 //!   manga-type                             open the app
 //!   manga-type read <chapter>              open the app on one chapter
 //!   manga-type stats                       open the app on the stats page
+//!   manga-type settings                    open the app with the settings dialog
 //!   manga-type add <series#> [chapter#]    add a series to the library like the app does
 //!                                          (from chapter#, default all) and copy it
 //!   manga-type sync                        Sync all, like the app's button
@@ -209,7 +210,7 @@ fn run(args: &[String]) -> Result<(), PhoneError> {
             let path = args.get(1).ok_or(PhoneError::Other("expected chapter path".into()))?;
             let p = Path::new(path);
             let p = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-            app::run(Some(p), false).map_err(PhoneError::Other)?;
+            app::run(Some(p), app::Screen::Library).map_err(PhoneError::Other)?;
         }
         Some("ocr") => {
             // ocr <chapter> [annotated-out-dir]
@@ -379,8 +380,9 @@ fn run(args: &[String]) -> Result<(), PhoneError> {
             eprintln!();
             println!("copied to {} in {secs:.1}s ({:.1} MB/s)", out.display(), last as f64 / 1e6 / secs);
         }
-        None => app::run(None, false).map_err(PhoneError::Other)?,
-        Some("stats") => app::run(None, true).map_err(PhoneError::Other)?,
+        None => app::run(None, app::Screen::Library).map_err(PhoneError::Other)?,
+        Some("stats") => app::run(None, app::Screen::Stats).map_err(PhoneError::Other)?,
+        Some("settings") => app::run(None, app::Screen::Settings).map_err(PhoneError::Other)?,
         _ => {
             eprintln!(
                 "usage: manga-type                      open the app\n\
