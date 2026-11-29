@@ -69,6 +69,8 @@ pub struct App {
     undo: Option<(crate::library::Removal, std::time::Instant)>,
     /// Series (source, title) waiting for "Remove series?" confirmation.
     confirm_remove: Option<(String, String)>,
+    /// The selection moved by keyboard: scroll the series list to it.
+    scroll_to_selected: bool,
     title: String,
 }
 
@@ -93,6 +95,7 @@ impl App {
             stats: None,
             undo: None,
             confirm_remove: None,
+            scroll_to_selected: false,
             title: String::new(),
         };
         if let Some(p) = open {
@@ -312,14 +315,62 @@ impl App {
                     egui::TextFormat::simple(egui::FontId::proportional(12.0), DIM),
                 );
                 let r = ui.add(egui::Button::selectable(sel, job).min_size(egui::vec2(ui.available_width(), 0.0)));
+                if sel && self.scroll_to_selected {
+                    r.scroll_to_me(None);
+                }
                 if r.clicked() {
                     clicked = Some((s.source.clone(), s.title.clone()));
                 }
                 ui.add_space(2.0);
             }
         });
+        self.scroll_to_selected = false;
         if clicked.is_some() {
             self.selected = clicked;
+        }
+    }
+
+    /// Library keys: Ctrl+Enter continues reading the selected series; Up / Down and
+    /// J / K pick the previous / next series (within the filter). Not while typing in the
+    /// filter box or with a dialog open.
+    fn library_keys(&mut self, ctx: &egui::Context) {
+        use egui::{Key, Modifiers};
+        if self.add.is_some() || self.settings_draft.is_some() || self.confirm_remove.is_some() || ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let (enter, down, up) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::COMMAND, Key::Enter),
+                i.consume_key(Modifiers::NONE, Key::ArrowDown) | i.consume_key(Modifiers::NONE, Key::J),
+                i.consume_key(Modifiers::NONE, Key::ArrowUp) | i.consume_key(Modifiers::NONE, Key::K),
+            )
+        });
+        if down || up {
+            let filter = self.filter.to_lowercase();
+            let visible: Vec<(String, String)> = self
+                .lib
+                .series
+                .iter()
+                .filter(|s| filter.is_empty() || s.title.to_lowercase().contains(&filter))
+                .map(|s| (s.source.clone(), s.title.clone()))
+                .collect();
+            if !visible.is_empty() {
+                let at = self.selected.as_ref().and_then(|sel| visible.iter().position(|v| v == sel));
+                let next = match (at, down) {
+                    (None, _) => 0,
+                    (Some(i), true) => (i + 1).min(visible.len() - 1),
+                    (Some(i), false) => i.saturating_sub(1),
+                };
+                self.selected = Some(visible[next].clone());
+                self.scroll_to_selected = true;
+            }
+        }
+        if enter
+            && let Some(i) = self.selected_index()
+            && let Some(ci) = self.lib.series[i].continue_index()
+        {
+            let path = self.lib.series[i].chapters[ci].path.clone();
+            self.open(ctx, &path);
         }
     }
 
@@ -370,6 +421,7 @@ impl App {
                     let verb = if c.started() { "Continue" } else { "Read" };
                     if ui
                         .add(egui::Button::new(RichText::new(format!("▶ {verb}: {}", c.display_name)).size(16.0)).fill(Color32::from_rgb(70, 110, 60)))
+                        .on_hover_text("Ctrl+Enter")
                         .clicked()
                     {
                         open = Some(c.path.clone());
@@ -810,6 +862,10 @@ impl eframe::App for App {
         }
 
         set_title(&ctx, &mut self.title, "manga-type".into());
+        self.library_keys(&ctx);
+        if self.reader.is_some() {
+            return; // Ctrl+Enter opened a chapter; it draws from the next frame
+        }
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
         if self.copy.is_some() {
             egui::Panel::bottom("copy").show(ui, |ui| self.copy_bar(ui));
