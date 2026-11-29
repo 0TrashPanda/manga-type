@@ -229,6 +229,10 @@ pub struct Typing {
     case: CaseMode,
     case_ctx: CaseContext,
     errors: ErrorMode,
+    /// One `.` types a whole "..." (the setting); see [`Typing::ellipsis`].
+    ellipsis: bool,
+    /// Dots of an ellipsis already typed by one `.`, ignored if you type them anyway.
+    spare_dots: usize,
     /// Positions typed wrong and not fixed yet (only in [`ErrorMode::Correct`] / `Keep`).
     wrong: Vec<bool>,
     /// Index of the next character to type (always on a required char, or `chars.len()`).
@@ -254,7 +258,19 @@ impl Typing {
             })
             .collect();
         let wrong = vec![false; chars.len()];
-        let mut t = Self { chars, required, strictness, case, case_ctx, errors: ErrorMode::Block, wrong, pos: 0, last_error: None };
+        let mut t = Self {
+            chars,
+            required,
+            strictness,
+            case,
+            case_ctx,
+            errors: ErrorMode::Block,
+            ellipsis: false,
+            spare_dots: 0,
+            wrong,
+            pos: 0,
+            last_error: None,
+        };
         t.skip_unrequired();
         t
     }
@@ -262,6 +278,13 @@ impl Typing {
     /// Set what a wrong key does (default [`ErrorMode::Block`]).
     pub fn errors(mut self, mode: ErrorMode) -> Self {
         self.errors = mode;
+        self
+    }
+
+    /// With `on`, a single `.` where "..." (or a longer run of dots) comes types the whole
+    /// run; typing the other dots anyway is fine, they're ignored.
+    pub fn ellipsis(mut self, on: bool) -> Self {
+        self.ellipsis = on;
         self
     }
 
@@ -324,6 +347,24 @@ impl Typing {
         if self.strictness == Strictness::Lenient && !c.is_alphanumeric() {
             return None;
         }
+        // Ellipsis shortcut: the rest of the dots of a "..." you started with one `.`.
+        if c == '.' && self.spare_dots > 0 && self.chars[self.pos] != '.' {
+            self.spare_dots -= 1;
+            return None;
+        }
+        self.spare_dots = 0;
+        if self.ellipsis && c == '.' && self.chars[self.pos] == '.' {
+            let run = self.chars[self.pos..].iter().take_while(|&&d| d == '.').count();
+            if run >= 3 {
+                for w in &mut self.wrong[self.pos..self.pos + run] {
+                    *w = false;
+                }
+                self.pos += run;
+                self.spare_dots = run - 1;
+                self.skip_unrequired();
+                return Some(true);
+            }
+        }
         let ok = self.matches(c, self.chars[self.pos]);
         if !ok {
             self.last_error = Some(Instant::now());
@@ -339,6 +380,7 @@ impl Typing {
 
     /// Step back one required character (progress and scroll follow).
     pub fn backspace(&mut self) {
+        self.spare_dots = 0;
         let mut p = self.pos;
         while p > 0 {
             p -= 1;
@@ -659,6 +701,30 @@ mod tests {
         );
         assert!(ends_sentence("I KNEW IT!") && ends_sentence("REALLY?\"") && ends_sentence("OKAY."));
         assert!(!ends_sentence("I THOUGHT...") && !ends_sentence("WAIT,") && !ends_sentence("SO"));
+    }
+
+
+    #[test]
+    fn one_dot_types_an_ellipsis() {
+        let mut t = Typing::new("WAIT... NO.", Strictness::Strict, CaseMode::Sensitive).ellipsis(true);
+        assert_eq!(type_all(&mut t, "WAIT."), [Some(true); 5]);
+        assert_eq!(t.type_char(' '), Some(true), "the dots are done");
+        type_all(&mut t, "NO.");
+        assert!(t.done());
+
+        // Typing all three dots still works: the extra two are ignored.
+        let mut t = Typing::new("WAIT... NO.", Strictness::Strict, CaseMode::Sensitive).ellipsis(true);
+        assert_eq!(type_all(&mut t, "WAIT..."), [Some(true), Some(true), Some(true), Some(true), Some(true), None, None]);
+        type_all(&mut t, " NO.");
+        assert!(t.done());
+
+        // A single dot is still just a dot, and the setting off means three dots.
+        let mut t = Typing::new("NO. ...YES", Strictness::Strict, CaseMode::Sensitive).ellipsis(true);
+        type_all(&mut t, "NO. .YES");
+        assert!(t.done());
+        let mut t = Typing::new("WAIT...", Strictness::Strict, CaseMode::Sensitive);
+        type_all(&mut t, "WAIT.");
+        assert!(!t.done());
     }
 
 }

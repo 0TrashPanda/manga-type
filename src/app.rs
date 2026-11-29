@@ -678,6 +678,7 @@ impl App {
                     }
                 });
             });
+            ui.checkbox(&mut draft.ellipsis_shortcut, "One . types a whole ... (typing all three still works)");
             ui.horizontal(|ui| {
                 ui.label("Wrong letters:");
                 egui::ComboBox::from_id_salt("settings-errors").selected_text(draft.errors.label()).show_ui(ui, |ui| {

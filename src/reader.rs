@@ -676,7 +676,9 @@ impl Reader {
 
     /// Typing for bubble `index` (its capitals depend on the bubble before it).
     fn new_typing(&self, index: usize, text: &str) -> Typing {
-        Typing::new_in(text, self.settings.strictness, self.settings.case, self.case_ctx(index)).errors(self.settings.errors)
+        Typing::new_in(text, self.settings.strictness, self.settings.case, self.case_ctx(index))
+            .errors(self.settings.errors)
+            .ellipsis(self.settings.ellipsis_shortcut)
     }
 
     /// Capitals context of bubble `index`: a sentence starts if the previous bubble
@@ -690,7 +692,7 @@ impl Reader {
     pub fn apply_settings(&mut self, settings: Settings) {
         self.settings = settings;
         if let (Some(t), Some(b)) = (&self.typing, self.bubbles.get(self.current)) {
-            self.typing = Some(t.with_settings(b.target(), self.settings.strictness, self.settings.case, self.settings.errors));
+            self.typing = Some(t.with_settings(b.target(), self.settings.strictness, self.settings.case, self.settings.errors).ellipsis(self.settings.ellipsis_shortcut));
         }
         self.manual_target = self.scroll;
     }
@@ -698,7 +700,7 @@ impl Reader {
     /// A setting changed: retarget the current bubble (keeping its progress) and save.
     fn settings_changed(&mut self) {
         if let (Some(t), Some(b)) = (&self.typing, self.bubbles.get(self.current)) {
-            self.typing = Some(t.with_settings(b.target(), self.settings.strictness, self.settings.case, self.settings.errors));
+            self.typing = Some(t.with_settings(b.target(), self.settings.strictness, self.settings.case, self.settings.errors).ellipsis(self.settings.ellipsis_shortcut));
         }
         if let Err(e) = self.settings.save() {
             self.notice = Some(format!("Couldn't save settings: {e}"));

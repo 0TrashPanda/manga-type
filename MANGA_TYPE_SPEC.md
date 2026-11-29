@@ -77,6 +77,7 @@ Native desktop app. Read manhua/manga/webtoons copied from a Mihon library, but 
   - Block: a wrong key flashes red and is rejected.
   - Must fix: the wrong letter goes in (red); the bubble only finishes once every red letter is backspaced and fixed.
   - Keep going: the wrong letter goes in (red); each one left when the bubble ends costs one word of net WPM (`Stats::uncorrected`).
+- Ellipsis shortcut (setting, default on, 2026-11-29): a single `.` where "..." (or a longer run of dots, including a normalized "…") comes types the whole run; typing the other dots anyway is ignored, so both habits work. A lone `.` is still just a dot.
 - Backspace allowed. Progress and scroll move back with it.
 - Tab skips the current bubble (sound effects, OCR garbage).
 - "Edit text" button to fix a misread bubble before typing it.

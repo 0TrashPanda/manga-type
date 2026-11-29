@@ -120,6 +120,8 @@ pub struct Settings {
     pub space_step: ScrollStep,
     /// Where the text you type is shown.
     pub typing_display: TypingDisplay,
+    /// One `.` types a whole "..." (typing all three still works).
+    pub ellipsis_shortcut: bool,
     /// Page zoom in the reader (Ctrl +/-/0): 1.0 = fit the window (max 1000 pt wide).
     pub zoom: f32,
     /// Where copied chapters live: `<library>/<Source>/<Series>/<chapter>.cbz`.
@@ -138,6 +140,7 @@ impl Default for Settings {
             scroll: ScrollMode::default(),
             space_step: ScrollStep::default(),
             typing_display: TypingDisplay::default(),
+            ellipsis_shortcut: true,
             zoom: 1.0,
             library: default_library(),
             sync_mode: SyncMode::default(),
